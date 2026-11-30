@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>متنبّئ استهلاك الكهرباء</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#e8eee9;--card:#f7faf7;--ink:#10261e;--mute:#5a6d63;--line:#cbd7cf;--main:#0f6b5c;--fc:#c98a00;--bad:#c4352b;--good:#1f7a43;--chip:#fbf1d6;--anom:#f9e1de;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1a15;--card:#15261f;--ink:#e6efe9;--mute:#93a99d;--line:#2b4237;--main:#3fc2a8;--fc:#f0b73a;--bad:#ff7b6e;--good:#5fd08a;--chip:#33290d;--anom:#3a1d1a}}
+:root[data-theme="dark"]{--bg:#0e1a15;--card:#15261f;--ink:#e6efe9;--mute:#93a99d;--line:#2b4237;--main:#3fc2a8;--fc:#f0b73a;--bad:#ff7b6e;--good:#5fd08a;--chip:#33290d;--anom:#3a1d1a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Cairo","Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
+header{max-width:1000px;margin:0 auto;padding:28px 16px 8px}
+h1{margin:0;font-size:2rem;font-weight:800}
+header p{margin:4px 0 0;color:var(--mute);max-width:60ch}
+main{max-width:1000px;margin:0 auto;padding:12px 16px 40px;display:grid;gap:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+h2{margin:0 0 10px;font-size:1.1rem}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:flex;flex-direction:column;font-size:.85rem;color:var(--mute);gap:3px}
+input,select{padding:7px 10px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--bg);color:var(--ink)}
+button{padding:8px 16px;border:0;border-radius:6px;background:var(--main);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--fc);outline-offset:2px}
+#msg{min-height:1.5em;margin-top:8px;color:var(--mute);font-size:.9rem}#msg.err{color:var(--bad)}
+.hidden{display:none!important}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{border-inline-start:3px solid var(--main);padding:2px 10px}
+.stat small{display:block;color:var(--mute)}.stat b{font-size:1.25rem}
+.box{position:relative;height:340px}
+.chip{display:inline-block;margin:4px 0 0 8px;padding:3px 12px;background:var(--chip);border-radius:20px}
+.scroll{max-height:340px;overflow:auto;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{padding:6px 8px;text-align:center;border-bottom:1px solid var(--line)}
+th{color:var(--mute);position:sticky;top:0;background:var(--card)}
+tr.an{background:var(--anom)}.up{color:var(--bad)}.dn{color:var(--good)}
+.alert{background:var(--anom);border:1px solid var(--bad);border-radius:8px;padding:10px 14px;margin-bottom:8px}
+.tip{border-inline-start:4px solid var(--good);padding:6px 12px;margin-bottom:8px;background:var(--bg);border-radius:6px}
+.tip.high{border-color:var(--bad)}.tip.medium{border-color:var(--fc)}.tip b{display:block}
+small.q{color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+<h1>⚡ متنبّئ استهلاك الكهرباء</h1>
+<p>ضيف قراءات استهلاكك الشهرية، والنظام يتوقع الشهور الجاية وينبّهك لأي ارتفاع غير معتاد. كل الحسابات بتتم في متصفحك والبيانات بتتحفظ عندك بس.</p>
+</header>
+<main>
+<section>
+<h2>إدخال البيانات</h2>
+<div class="row">
+<label>ملف CSV (date, kwh)<input type="file" id="file" accept=".csv"></label>
+<button id="bUp">رفع الملف</button>
+<label>الشهر<input type="month" id="mDate"></label>
+<label>الاستهلاك (kWh)<input type="number" id="mKwh" min="0" step="0.1" placeholder="350"></label>
+<button id="bAdd">إضافة قراءة</button>
+</div>
+<div class="row" style="margin-top:10px">
+<button class="alt" id="bSample">تحميل بيانات تجريبية (36 شهر)</button>
+<button class="alt" id="bClear">مسح كل البيانات</button>
+</div>
+<div id="msg" role="status"></div>
+</section>
+<div id="empty" class="hidden"></div>
+<div id="out" class="hidden" style="display:contents">
+<div id="alerts"></div>
+<section><h2>ملخص الاستهلاك السابق</h2><div class="stats" id="stats"></div></section>
+<section>
+<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+<h2 style="margin:0">الرسم البياني والتوقع</h2>
+<label style="flex-direction:row;align-items:center;gap:8px">عدد الشهور المتوقعة
+<select id="hz"><option>1</option><option>2</option><option selected>3</option><option>6</option><option>12</option></select></label>
+</div>
+<div class="box"><canvas id="chart"></canvas></div>
+<div id="fc" style="margin-top:10px"></div>
+<small class="q" id="qual"></small>
+</section>
+<section><h2>مقارنة الشهور</h2><div class="scroll"><table id="tbl"></table></div></section>
+<section><h2>نصائح لتقليل الاستهلاك</h2><div id="tips"></div></section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const MO=["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+const SUMMER=[6,7,8,9],MIN_MONTHS=3,MIN_PCT=15;
+const SAMPLE=`2023-11-01,164.6
+2023-12-01,139.3
+2024-01-01,171.0
+2024-02-01,223.7
+2024-03-01,324.4
+2024-04-01,407.6
+2024-05-01,458.3
+2024-06-01,505.1
+2024-07-01,459.6
+2024-08-01,414.4
+2024-09-01,313.9
+2024-10-01,228.6
+2024-11-01,171.3
+2024-12-01,153.5
+2025-01-01,166.9
+2025-02-01,234.0
+2025-03-01,337.0
+2025-04-01,444.4
+2025-05-01,497.5
+2025-06-01,719.9
+2025-07-01,519.7
+2025-08-01,409.9
+2025-09-01,349.7
+2025-10-01,240.2
+2025-11-01,171.3
+2025-12-01,147.2
+2026-01-01,175.1
+2026-02-01,255.5
+2026-03-01,331.5
+2026-04-01,441.2
+2026-05-01,514.9
+2026-06-01,527.6
+2026-07-01,512.7
+2026-08-01,422.4
+2026-09-01,481.3
+2026-10-01,244.9`;
+const fmt=n=>n==null?"—":Number(n).toLocaleString("ar-EG",{maximumFractionDigits:1});
+const lab=ym=>MO[+ym.slice(5,7)-1]+" "+ym.slice(0,4);
+const ymOf=i=>Math.floor(i/12)+"-"+String(i%12+1).padStart(2,"0");
+const say=(t,e)=>{$("msg").textContent=t;$("msg").className=e?"err":""};
+
+/* ---------- التخزين ---------- */
+let data={};
+try{data=JSON.parse(localStorage.getItem("energy")||"{}")||{}}catch(e){data={}}
+const save=()=>{try{localStorage.setItem("energy",JSON.stringify(data))}catch(e){}};
+function addRows(list){let a=0,u=0,s=0;
+ for(const[d,k]of list){const t=Date.parse(d),v=parseFloat(k);
+  if(isNaN(t)||isNaN(v)||v<0){s++;continue}
+  const key=new Date(t).toISOString().slice(0,10);
+  key in data?u++:a++;data[key]=v}
+ save();return`تمت الإضافة: ${a} • تحديث: ${u} • تجاهل: ${s}`}
+function parseCsv(txt){
+ const L=txt.replace(/^\uFEFF/,"").split(/\r?\n/).filter(x=>x.trim());
+ const h=L[0].split(",").map(x=>x.trim().toLowerCase());
+ const di=h.findIndex(x=>["date","month","التاريخ","الشهر"].includes(x));
+ const ki=h.findIndex(x=>["kwh","consumption","usage","الاستهلاك","كيلوواط"].includes(x));
+ if(di<0||ki<0)throw new Error("الملف لازم يحتوي على عمودين: date و kwh");
+ return L.slice(1).map(l=>{const c=l.split(",");return[c[di],c[ki]]})}
+
+/* ---------- النموذج ---------- */
+function toMonthly(){
+ const m={};
+ for(const[d,k]of Object.entries(data)){const y=+d.slice(0,4),mo=+d.slice(5,7),i=y*12+mo-1;m[i]=(m[i]||0)+k}
+ const ks=Object.keys(m).map(Number);if(!ks.length)throw new Error("لا توجد بيانات بعد. أضف قراءات أو حمّل بيانات تجريبية.");
+ const lo=Math.min(...ks),hi=Math.max(...ks),idx=[],y=[];let miss=0;
+ for(let i=lo;i<=hi;i++){idx.push(i);y.push(i in m?m[i]:null)}
+ for(let i=0;i<y.length;i++)if(y[i]==null){miss++;
+  let a=i-1,b=i+1;while(y[b]==null)b++;
+  const ya=y[a];y[i]=ya+(y[b]-ya)*(i-a)/(b-a);
+  // القيم المستوفاة تُستخدم كمرجع للتالية فقط بعد اكتمال الفجوة
+ }
+ return{idx,y,miss}}
+const nHarm=n=>n>=24?2:n>=12?1:0;
+function design(idx,nh){return idx.map(i=>{const mo=i%12+1,r=[i];
+ for(let k=1;k<=nh;k++){r.push(Math.sin(2*Math.PI*k*mo/12),Math.cos(2*Math.PI*k*mo/12))}return r})}
+function solve(A,b){const n=b.length;
+ for(let i=0;i<n;i++){let p=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;
+  [A[i],A[p]]=[A[p],A[i]];[b[i],b[p]]=[b[p],b[i]];
+  for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}
+ const x=Array(n).fill(0);
+ for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}return x}
+function fit(X,y,w){
+ const n=X.length,p=X[0].length;w=w||Array(n).fill(1);
+ const mu=[],sd=[];
+ for(let j=0;j<p;j++){const m=X.reduce((s,r)=>s+r[j],0)/n;const v=X.reduce((s,r)=>s+(r[j]-m)**2,0)/n;mu.push(m);sd.push(Math.sqrt(v)||1)}
+ const Z=X.map(r=>r.map((v,j)=>(v-mu[j])/sd[j]));
+ const sw=w.reduce((a,b)=>a+b,0),zm=[],ym=y.reduce((s,v,i)=>s+w[i]*v,0)/sw;
+ for(let j=0;j<p;j++)zm.push(Z.reduce((s,r,i)=>s+w[i]*r[j],0)/sw);
+ const A=Array.from({length:p},()=>Array(p).fill(0)),b=Array(p).fill(0);
+ for(let i=0;i<n;i++)for(let j=0;j<p;j++){const zj=Z[i][j]-zm[j];b[j]+=w[i]*zj*(y[i]-ym);
+  for(let k=0;k<p;k++)A[j][k]+=w[i]*zj*(Z[i][k]-zm[k])}
+ for(let j=0;j<p;j++)A[j][j]+=0.5;
+ const beta=solve(A,b);
+ return Xn=>Xn.map(r=>ym+r.reduce((s,v,j)=>s+beta[j]*((v-mu[j])/sd[j]-zm[j]),0))}
+const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+const std1=a=>{const m=a.reduce((s,v)=>s+v,0)/a.length;return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1))};
+function robustSigma(r,fl){const m=med(r);return Math.max(med(r.map(v=>Math.abs(v-m)))*1.4826,fl)}
+function fitRobust(idx,y,zt){
+ const n=y.length,nh=nHarm(n),X=design(idx,nh);
+ const fl=0.03*(y.reduce((a,b)=>a+b,0)/n)||1;
+ const f1=fit(X,y),p1=f1(X),res1=y.map((v,i)=>v-p1[i]),m1=med(res1),s1=robustSigma(res1,fl);
+ let out=res1.map(r=>n>=6&&Math.abs((r-m1)/s1)>=zt);
+ if(out.filter(Boolean).length>Math.floor(n/3))out=out.map(()=>false);
+ const model=fit(X,y,out.map(o=>o?0:1)),pr=model(X);
+ let inl=y.map((v,i)=>v-pr[i]).filter((_,i)=>!out[i]);
+ if(inl.length<=2)inl=y.map((v,i)=>v-pr[i]);
+ const sigma=Math.max(inl.length>2?std1(inl):0,fl);
+ return{model,nh,sigma}}
+function analyze(hz,zt=2.5){
+ const{idx,y,miss}=toMonthly(),n=y.length;
+ if(n<MIN_MONTHS)throw new Error(`محتاج ${MIN_MONTHS} شهور على الأقل من البيانات (المتاح: ${n})`);
+ const{model,nh,sigma}=fitRobust(idx,y,zt);
+ const fitted=model(design(idx,nh)).map(v=>Math.max(v,0));
+ const z=y.map((v,i)=>(v-fitted[i])/sigma);
+ const pct=y.map((v,i)=>fitted[i]>0?(v/fitted[i]-1)*100:0);
+ const an=y.map((_,i)=>n>=6&&z[i]>=zt&&pct[i]>=MIN_PCT);
+ const anomalies=[];an.forEach((a,i)=>{if(a)anomalies.push({month:ymOf(idx[i]),kwh:y[i],expected:fitted[i],pct:pct[i],z:z[i]})});
+ const fi=Array.from({length:hz},(_,k)=>idx[n-1]+k+1);
+ const fp=model(design(fi,nh)).map(v=>Math.max(v,0)),mg=1.96*sigma;
+ const forecast=fi.map((i,k)=>({month:ymOf(i),kwh:fp[k],lower:Math.max(fp[k]-mg,0),upper:fp[k]+mg}));
+ let bt=null;
+ if(n>=18){const r=fitRobust(idx.slice(0,n-3),y.slice(0,n-3),zt),p=r.model(design(idx.slice(n-3),r.nh)).map(v=>Math.max(v,0)),t=y.slice(n-3);
+  bt={mae:t.reduce((s,v,i)=>s+Math.abs(v-p[i]),0)/3,mape:t.reduce((s,v,i)=>s+Math.abs(v-p[i])/(v||1),0)/3*100}}
+ const monthly=idx.map((i,j)=>({month:ymOf(i),label:MO[i%12]+" "+Math.floor(i/12),kwh:y[j],
+  mom:j>=1&&y[j-1]>0?(y[j]/y[j-1]-1)*100:null,yoy:j>=12&&y[j-12]>0?(y[j]/y[j-12]-1)*100:null,anomaly:an[j]}));
+ const mx=y.indexOf(Math.max(...y)),mn=y.indexOf(Math.min(...y));
+ const stats={n,miss,total:y.reduce((a,b)=>a+b,0),avg:y.reduce((a,b)=>a+b,0)/n,
+  max:[ymOf(idx[mx]),y[mx]],min:[ymOf(idx[mn]),y[mn]],last:[ymOf(idx[n-1]),y[n-1]],growth:null,peaks:[]};
+ if(n>=24){const l=y.slice(-12).reduce((a,b)=>a+b,0),p=y.slice(-24,-12).reduce((a,b)=>a+b,0);if(p>0)stats.growth=(l/p-1)*100}
+ if(n>=12){const c={};idx.forEach((i,j)=>{const m=i%12+1;(c[m]=c[m]||[]).push(y[j])});
+  stats.peaks=Object.entries(c).map(([m,v])=>[+m,v.reduce((a,b)=>a+b,0)/v.length]).sort((a,b)=>b[1]-a[1]).slice(0,3).map(x=>x[0])}
+ return{stats,monthly,forecast,anomalies,bt,fitted,tips:tips(stats,anomalies,forecast)}}
+function tips(s,an,fc){
+ const t=[];
+ if(an.length){const w=an.reduce((a,b)=>b.z>a.z?b:a);
+  t.push({title:"ارتفاع غير معتاد",priority:"high",text:`استهلاك شهر ${lab(w.month)} كان أعلى من المتوقع بحوالي ${fmt(w.pct)}%. راجع الأجهزة اللي بتشتغل باستمرار (سخان، تكييف، ثلاجة قديمة)، وتأكد من قراءة العداد ومن عدم وجود تسريب كهربائي أو عطل في جهاز.`})}
+ if(s.growth!=null&&s.growth>5)t.push({title:"اتجاه تصاعدي",priority:"high",text:`الاستهلاك زاد ${fmt(s.growth)}% عن العام السابق. راجع الأجهزة الجديدة وعادات التشغيل، وفكّر في أجهزة موفرة للطاقة.`});
+ const nm=fc.map(f=>+f.month.slice(5,7));
+ if(s.peaks.some(m=>SUMMER.includes(m))||nm.some(m=>SUMMER.includes(m)))
+  t.push({title:"التكييف في الصيف",priority:"medium",text:"اضبط التكييف على 24–25°م، ونظّف الفلاتر بانتظام، وأغلق الأبواب والنوافذ، واستخدم الستائر لتقليل حرارة الشمس. التكييف الإنفرتر أوفر على المدى الطويل."});
+ return t.concat([
+  {title:"الإضاءة",priority:"low",text:"استبدل اللمبات القديمة بـ LED، وأطفئ الإضاءة في الغرف الفاضية."},
+  {title:"الوضع الاحتياطي",priority:"low",text:"افصل الأجهزة (تلفزيون، شاحن، راوتر غير مستخدم) أو استخدم مشترك بمفتاح؛ الـ Standby بيستهلك طول اليوم."},
+  {title:"سخان المياه",priority:"low",text:"اضبط حرارته على مستوى معتدل واستخدم مؤقّت (Timer) بدل ما تسيبه شغّال طول اليوم."},
+  {title:"الأجهزة الكبيرة",priority:"low",text:"شغّل الغسالة وغسالة الأطباق بحمل كامل، وتجنب تشغيل عدة أجهزة تقيلة مع بعض."}])}
+
+/* ---------- العرض ---------- */
+let chart;
+function render(){
+ let r;
+ try{r=analyze(+$("hz").value)}catch(e){$("out").classList.add("hidden");$("empty").classList.remove("hidden");$("empty").className="";$("empty").style.cssText="text-align:center;color:var(--mute);padding:24px";$("empty").textContent=e.message;return}
+ $("empty").classList.add("hidden");$("out").classList.remove("hidden");
+ const s=r.stats;
+ $("alerts").replaceChildren(...r.anomalies.map(a=>{const d=document.createElement("div");d.className="alert";
+  d.textContent=`🚨 تنبيه: استهلاك ${lab(a.month)} = ${fmt(a.kwh)} kWh، أعلى من المتوقع (${fmt(a.expected)} kWh) بنسبة ${fmt(a.pct)}%.`;return d}));
+ const it=[["إجمالي الاستهلاك",fmt(s.total)+" kWh"],["متوسط شهري",fmt(s.avg)+" kWh"],
+  ["أعلى شهر",lab(s.max[0])+"<br><small>"+fmt(s.max[1])+" kWh</small>"],["أقل شهر",lab(s.min[0])+"<br><small>"+fmt(s.min[1])+" kWh</small>"],
+  ["آخر شهر",lab(s.last[0])+"<br><small>"+fmt(s.last[1])+" kWh</small>"],
+  ["عدد الشهور",s.n+(s.miss?` <small>(${s.miss} ناقص تم تقديره)</small>`:"")]];
+ if(s.growth!=null)it.push(["التغير السنوي",(s.growth>0?"▲ ":"▼ ")+fmt(Math.abs(s.growth))+"%"]);
+ $("stats").innerHTML=it.map(([k,v])=>`<div class="stat"><small>${k}</small><b>${v}</b></div>`).join("");
+ const m=r.monthly,f=r.forecast,n=m.length,h=f.length,last=m[n-1].kwh;
+ const pad=(a,b,c)=>[...Array(b).fill(null),...a,...Array(c).fill(null)];
+ const css=getComputedStyle(document.documentElement),main=css.getPropertyValue("--main").trim(),fc=css.getPropertyValue("--fc").trim(),bad=css.getPropertyValue("--bad").trim(),ink=css.getPropertyValue("--ink").trim(),line=css.getPropertyValue("--line").trim();
+ Chart.defaults.color=ink;Chart.defaults.borderColor=line;Chart.defaults.font.family='Cairo,"Segoe UI",Tahoma,sans-serif';
+ if(chart)chart.destroy();
+ chart=new Chart($("chart"),{type:"line",data:{labels:[...m.map(x=>x.month),...f.map(x=>x.month)],datasets:[
+  {label:"الاستهلاك الفعلي",data:pad(m.map(x=>x.kwh),0,h),borderColor:main,pointBackgroundColor:[...m.map(x=>x.anomaly?bad:main),...Array(h).fill(main)],pointRadius:[...m.map(x=>x.anomaly?7:3),...Array(h).fill(3)],tension:.25},
+  {label:"المتوقع من النموذج",data:pad(r.fitted,0,h),borderColor:"#8a9a91",borderDash:[4,4],pointRadius:0,tension:.25},
+  {label:"التوقع القادم",data:pad([last,...f.map(x=>x.kwh)],n-1,0),borderColor:fc,borderDash:[8,4],pointBackgroundColor:fc,tension:.25},
+  {label:"lo",data:pad([last,...f.map(x=>x.lower)],n-1,0),borderColor:"transparent",pointRadius:0,fill:false},
+  {label:"hi",data:pad([last,...f.map(x=>x.upper)],n-1,0),borderColor:"transparent",pointRadius:0,backgroundColor:fc+"33",fill:"-1"}]},
+  options:{responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},
+   plugins:{legend:{labels:{filter:i=>i.text!=="lo"&&i.text!=="hi"}}},
+   scales:{y:{beginAtZero:true,title:{display:true,text:"kWh"}},x:{ticks:{maxTicksLimit:12}}}}});
+ $("fc").innerHTML="<b>القيم المتوقعة:</b> "+f.map(x=>`<span class="chip">${lab(x.month)}: <b>${fmt(x.kwh)}</b> kWh <small>(${fmt(x.lower)}–${fmt(x.upper)})</small></span>`).join("");
+ $("qual").textContent=r.bt?`دقة النموذج على آخر 3 شهور: متوسط الخطأ ${fmt(r.bt.mae)} kWh (≈ ${fmt(r.bt.mape)}%).`:"ملاحظة: كل ما زادت البيانات (يفضّل 24 شهر أو أكثر) زادت دقة التوقع والموسمية.";
+ const pc=v=>v==null?"—":`<span class="${v>0?"up":"dn"}">${v>0?"▲":"▼"} ${fmt(Math.abs(v))}%</span>`;
+ $("tbl").innerHTML="<thead><tr><th>الشهر</th><th>kWh</th><th>عن الشهر السابق</th><th>عن نفس الشهر السنة الماضية</th></tr></thead><tbody>"+
+  [...m].reverse().map(x=>`<tr class="${x.anomaly?"an":""}"><td>${x.label}${x.anomaly?" 🚨":""}</td><td>${fmt(x.kwh)}</td><td>${pc(x.mom)}</td><td>${pc(x.yoy)}</td></tr>`).join("")+"</tbody>";
+ $("tips").replaceChildren(...r.tips.map(t=>{const d=document.createElement("div");d.className="tip "+t.priority;
+  const b=document.createElement("b");b.textContent=t.title;const p=document.createElement("span");p.textContent=t.text;d.append(b,p);return d}))}
+
+/* ---------- الأزرار ---------- */
+$("bUp").onclick=async()=>{try{const f=$("file").files[0];if(!f)throw new Error("اختر ملف CSV أولًا");
+ say(addRows(parseCsv(await f.text())));render()}catch(e){say(e.message,true)}};
+$("bAdd").onclick=()=>{const d=$("mDate").value,k=$("mKwh").value;
+ if(!d||k===""||+k<0)return say("اكتب الشهر والاستهلاك (رقم موجب)",true);
+ say(addRows([[d+"-01",k]]));$("mKwh").value="";render()};
+$("bSample").onclick=()=>{say(addRows(SAMPLE.split("\n").map(l=>l.split(","))));render()};
+$("bClear").onclick=()=>{if(!confirm("متأكد إنك عايز تمسح كل البيانات؟"))return;data={};save();say("تم مسح البيانات");render()};
+$("hz").onchange=render;
+render();
+</script>
+</body>
+</html>
