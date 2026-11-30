@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>متنبّئ استهلاك الكهرباء</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg:#f4f6fa; --card:#fff; --text:#1c2333; --muted:#6b7385; --line:#e3e7ef;
+    --primary:#2563eb; --good:#16a34a; --warn:#d97706; --bad:#dc2626; --radius:14px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Segoe UI",Tahoma,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  header { background:linear-gradient(135deg,#1e3a8a,#2563eb); color:#fff; padding:22px 16px; text-align:center; }
+  header h1 { margin:0; font-size:1.5rem; }
+  header p { margin:4px 0 0; opacity:.85; font-size:.95rem; }
+  main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px; }
+  .card h2 { margin:0 0 12px; font-size:1.1rem; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label { display:flex; flex-direction:column; font-size:.85rem; color:var(--muted); gap:4px; }
+  input, select { padding:8px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; background:#fff; }
+  button { padding:9px 16px; border:0; border-radius:8px; background:var(--primary); color:#fff; font:inherit; cursor:pointer; }
+  button.secondary { background:#e8edf7; color:var(--text); }
+  button.danger { background:#fee2e2; color:var(--bad); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+  .stat { background:var(--bg); border-radius:10px; padding:12px; }
+  .stat small { color:var(--muted); display:block; }
+  .stat b { font-size:1.35rem; }
+  .charts { display:grid; grid-template-columns:1fr; gap:16px; }
+  .chart-box { position:relative; height:320px; }
+  table { width:100%; border-collapse:collapse; font-size:.9rem; }
+  th, td { padding:8px; text-align:center; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; position:sticky; top:0; background:#fff; }
+  .scroll { max-height:340px; overflow:auto; }
+  .up { color:var(--bad); } .down { color:var(--good); }
+  tr.anom { background:#fef2f2; }
+  .alert { border-radius:10px; padding:12px 14px; margin-bottom:8px; display:flex; justify-content:space-between; gap:10px; align-items:center; }
+  .alert.new { background:#fee2e2; border:1px solid #fca5a5; }
+  .alert.old { background:#fff7ed; border:1px solid #fed7aa; }
+  .alert.done { background:var(--bg); color:var(--muted); }
+  .tip { border-inline-start:4px solid var(--line); padding:8px 12px; margin-bottom:8px; background:var(--bg); border-radius:8px; }
+  .tip.high { border-color:var(--bad); } .tip.medium { border-color:var(--warn); } .tip.low { border-color:var(--good); }
+  .tip b { display:block; }
+  #msg { min-height:1.4em; color:var(--muted); font-size:.9rem; margin-top:8px; }
+  #msg.err { color:var(--bad); }
+  .empty { text-align:center; color:var(--muted); padding:30px 0; }
+  #results { display:grid; gap:16px; }
+  .hidden { display:none !important; }
+  @media (min-width:900px) { .charts { grid-template-columns:1.6fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ متنبّئ استهلاك الكهرباء</h1>
+  <p>ارفع بيانات استهلاكك السابقة وخلّي النظام يتوقع الشهور القادمة وينبّهك لأي ارتفاع غير معتاد</p>
+</header>
+
+<main>
+  <div id="alerts"></div>
+
+  <section class="card">
+    <h2>١) إدخال البيانات</h2>
+    <div class="row">
+      <label>ملف CSV (أعمدة: date, kwh)
+        <input type="file" id="file" accept=".csv">
+      </label>
+      <button id="btnUpload">رفع الملف</button>
+      <span style="color:var(--muted)">أو</span>
+      <label>الشهر
+        <input type="month" id="m_date">
+      </label>
+      <label>الاستهلاك (kWh)
+        <input type="number" id="m_kwh" min="0" step="0.1" placeholder="مثال: 350">
+      </label>
+      <button id="btnAdd">إضافة قراءة</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="secondary" id="btnSample">تحميل بيانات تجريبية (36 شهر)</button>
+      <button class="danger" id="btnClear">مسح كل البيانات</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+
+  <div id="empty" class="card empty hidden">لا توجد بيانات بعد — ارفع ملف CSV أو حمّل البيانات التجريبية للبدء.</div>
+
+  <div id="results" class="hidden">
+    <section class="card">
+      <h2>٢) ملخص الاستهلاك السابق</h2>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h2 style="margin:0">٣) الرسم البياني والتوقع</h2>
+        <label style="flex-direction:row;align-items:center">عدد الشهور المتوقعة
+          <select id="horizon"><option>1</option><option>2</option><option selected>3</option><option>6</option><option>12</option></select>
+        </label>
+      </div>
+      <div class="chart-box" style="height:360px"><canvas id="mainChart"></canvas></div>
+      <div id="forecastList" style="margin-top:12px"></div>
+      <small id="quality" style="color:var(--muted)"></small>
+    </section>
+
+    <section class="card">
+      <h2>٤) مقارنة الاستهلاك بين الشهور</h2>
+      <div class="charts">
+        <div class="chart-box"><canvas id="yearChart"></canvas></div>
+        <div class="scroll"><table id="table"></table></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>٥) نصائح لتقليل الاستهلاك</h2>
+      <div id="tips"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n === null || n === undefined) ? "—" : Number(n).toLocaleString("ar-EG", {maximumFractionDigits: 1});
+const MONTHS = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
+const monthLabel = (ym) => `${MONTHS[parseInt(ym.slice(5,7),10)-1]} ${ym.slice(0,4)}`;
+let mainChart, yearChart;
+
+function say(text, isErr=false) { const m = $("msg"); m.textContent = text; m.className = isErr ? "err" : ""; }
+
+async function api(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "حدث خطأ غير متوقع");
+  return data;
+}
+async function run(btn, fn) {
+  btn.disabled = true;
+  try { await fn(); } catch (e) { say(e.message, true); } finally { btn.disabled = false; }
+}
+const summary = (s) => `تمت الإضافة: ${s.added} • تحديث: ${s.updated} • تجاهل: ${s.skipped}`;
+
+$("btnUpload").onclick = (e) => run(e.target, async () => {
+  const f = $("file").files[0];
+  if (!f) throw new Error("اختر ملف CSV أولًا");
+  const fd = new FormData(); fd.append("file", f);
+  say(summary(await api("/api/upload", {method: "POST", body: fd})));
+  await refresh();
+});
+$("btnAdd").onclick = (e) => run(e.target, async () => {
+  const d = $("m_date").value, k = $("m_kwh").value;
+  if (!d || k === "") throw new Error("اكتب الشهر والاستهلاك");
+  say(summary(await api("/api/readings", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({date: d + "-01", kwh: parseFloat(k)})
+  })));
+  $("m_kwh").value = "";
+  await refresh();
+});
+$("btnSample").onclick = (e) => run(e.target, async () => {
+  say(summary(await api("/api/sample", {method: "POST"})));
+  await refresh();
+});
+$("btnClear").onclick = (e) => run(e.target, async () => {
+  if (!confirm("متأكد إنك عايز تمسح كل البيانات والتنبيهات؟")) return;
+  await api("/api/readings", {method: "DELETE"});
+  say("تم مسح البيانات");
+  await refresh();
+});
+$("horizon").onchange = () => refresh();
+
+async function ack(id) { await api(`/api/alerts/${id}/ack`, {method: "POST"}); await refresh(); }
+
+function renderAlerts(data) {
+  const box = $("alerts"); box.replaceChildren();
+  const fresh = new Set(data.new_alert_months || []);
+  data.alerts.forEach(a => {
+    const div = document.createElement("div");
+    div.className = "alert " + (a.acknowledged ? "done" : fresh.has(a.month) ? "new" : "old");
+    const span = document.createElement("span");
+    span.textContent = (a.acknowledged ? "✔ " : "🚨 تنبيه: ") + a.message;
+    div.appendChild(span);
+    if (!a.acknowledged) {
+      const b = document.createElement("button"); b.className = "secondary"; b.textContent = "تم الاطلاع";
+      b.onclick = () => ack(a.id); div.appendChild(b);
+    }
+    box.appendChild(div);
+  });
+}
+
+function renderStats(s) {
+  const items = [
+    ["إجمالي الاستهلاك", fmt(s.total) + " kWh"],
+    ["متوسط شهري", fmt(s.average) + " kWh"],
+    ["أعلى شهر", `${monthLabel(s.max.month)}<br><small>${fmt(s.max.kwh)} kWh</small>`],
+    ["أقل شهر", `${monthLabel(s.min.month)}<br><small>${fmt(s.min.kwh)} kWh</small>`],
+    ["آخر شهر", `${monthLabel(s.last.month)}<br><small>${fmt(s.last.kwh)} kWh</small>`],
+    ["عدد الشهور", s.months_count + (s.missing_filled ? ` <small>(${s.missing_filled} ناقص تم تقديره)</small>` : "")],
+  ];
+  if (s.yearly_growth_pct !== null) items.push(["التغير السنوي", (s.yearly_growth_pct > 0 ? "▲ " : "▼ ") + fmt(Math.abs(s.yearly_growth_pct)) + "%"]);
+  $("stats").innerHTML = items.map(([k, v]) => `<div class="stat"><small>${k}</small><b>${v}</b></div>`).join("");
+}
+
+function renderMain(data) {
+  const m = data.monthly, f = data.forecast;
+  const labels = [...m.map(x => x.month), ...f.map(x => x.month)];
+  const pad = (arr, before, after) => [...Array(before).fill(null), ...arr, ...Array(after).fill(null)];
+  const n = m.length, h = f.length;
+  const actual = pad(m.map(x => x.kwh), 0, h);
+  const expected = pad(m.map(x => x.expected), 0, h);
+  const last = m[n-1].kwh;
+  const fc = pad([last, ...f.map(x => x.kwh)], n-1, 0);
+  const lo = pad([last, ...f.map(x => x.lower)], n-1, 0);
+  const up = pad([last, ...f.map(x => x.upper)], n-1, 0);
+  const pointColors = [...m.map(x => x.anomaly ? "#dc2626" : "#2563eb"), ...Array(h).fill("#2563eb")];
+  const pointRadius = [...m.map(x => x.anomaly ? 7 : 3), ...Array(h).fill(3)];
+
+  if (mainChart) mainChart.destroy();
+  mainChart = new Chart($("mainChart"), {
+    type: "line",
+    data: { labels, datasets: [
+      {label: "الاستهلاك الفعلي", data: actual, borderColor: "#2563eb", pointBackgroundColor: pointColors, pointRadius, tension: .25, spanGaps: false},
+      {label: "المتوقع من النموذج", data: expected, borderColor: "#9ca3af", borderDash: [4,4], pointRadius: 0, tension: .25},
+      {label: "التوقع القادم", data: fc, borderColor: "#16a34a", borderDash: [8,4], pointBackgroundColor: "#16a34a", tension: .25},
+      {label: "الحد الأدنى", data: lo, borderColor: "transparent", pointRadius: 0, backgroundColor: "rgba(22,163,74,.12)", fill: false},
+      {label: "الحد الأعلى", data: up, borderColor: "transparent", pointRadius: 0, backgroundColor: "rgba(22,163,74,.12)", fill: "-1"},
+    ]},
+    options: { responsive: true, maintainAspectRatio: false, interaction: {mode: "index", intersect: false},
+      plugins: { legend: { labels: { filter: (i) => !["الحد الأدنى","الحد الأعلى"].includes(i.text) } } },
+      scales: { y: { title: {display: true, text: "kWh"}, beginAtZero: true }, x: { ticks: {maxTicksLimit: 12} } } }
+  });
+
+  $("forecastList").innerHTML = "<b>القيم المتوقعة:</b> " + f.map(x =>
+    `<span style="display:inline-block;margin:4px 6px;padding:4px 10px;background:#ecfdf5;border-radius:20px">${monthLabel(x.month)}: <b>${fmt(x.kwh)}</b> kWh <small>(${fmt(x.lower)}–${fmt(x.upper)})</small></span>`).join("");
+  $("quality").textContent = data.backtest
+    ? `دقة النموذج على آخر 3 شهور: متوسط الخطأ ${fmt(data.backtest.mae)} kWh (≈ ${fmt(data.backtest.mape)}%).`
+    : "ملاحظة: كل ما زادت البيانات (يفضّل 24 شهر أو أكثر) زادت دقة التوقع والموسمية.";
+}
+
+function renderCompare(data) {
+  const palette = ["#93c5fd", "#3b82f6", "#1e3a8a", "#f59e0b"];
+  const years = Object.keys(data.by_year);
+  if (yearChart) yearChart.destroy();
+  yearChart = new Chart($("yearChart"), {
+    type: "bar",
+    data: { labels: MONTHS, datasets: years.map((y, i) => ({label: y, data: data.by_year[y], backgroundColor: palette[i % palette.length]})) },
+    options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, title: {display: true, text: "kWh"} } } }
+  });
+  const pct = (v) => v === null ? "—" : `<span class="${v > 0 ? "up" : "down"}">${v > 0 ? "▲" : "▼"} ${fmt(Math.abs(v))}%</span>`;
+  const rows = [...data.monthly].reverse().map(r =>
+    `<tr class="${r.anomaly ? "anom" : ""}"><td>${r.label}${r.anomaly ? " 🚨" : ""}</td><td>${fmt(r.kwh)}</td><td>${pct(r.mom)}</td><td>${pct(r.yoy)}</td></tr>`).join("");
+  $("table").innerHTML = `<thead><tr><th>الشهر</th><th>kWh</th><th>عن الشهر السابق</th><th>عن نفس الشهر السنة الماضية</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+function renderTips(tips) {
+  const box = $("tips"); box.replaceChildren();
+  tips.forEach(t => {
+    const d = document.createElement("div"); d.className = "tip " + t.priority;
+    const b = document.createElement("b"); b.textContent = t.title;
+    const p = document.createElement("span"); p.textContent = t.text;
+    d.append(b, p); box.appendChild(d);
+  });
+}
+
+async function refresh() {
+  try {
+    const data = await api("/api/analysis?horizon=" + $("horizon").value);
+    $("empty").classList.add("hidden"); $("results").classList.remove("hidden");
+    renderAlerts(data); renderStats(data.stats); renderMain(data); renderCompare(data); renderTips(data.tips);
+  } catch (e) {
+    $("results").classList.add("hidden"); $("alerts").replaceChildren();
+    $("empty").classList.remove("hidden"); $("empty").textContent = e.message;
+  }
+}
+refresh();
+</script>
+</body>
+</html>
